@@ -1,0 +1,73 @@
+# How it works
+
+## The rule
+
+A folder note sits inside its folder and has exactly the folder's name, with the extension `md`, `canvas` or `base`:
+
+```text
+projects/garden/garden.md      folder note of projects/garden
+projects/garden/harvest.md     an ordinary note
+garden/garden/garden.md        folder note of the inner garden; garden/garden.md is that of the outer one
+HOME.md                        the vault root has no folder note
+```
+
+The comparison is exact, upper and lower case included. Nothing is stored: a file is a folder note because of its path, so renaming a note to its folder's name makes it one at once, and renaming it away makes it an ordinary note again.
+
+## What you see and what a click does
+
+| Where | Effect |
+| --- | --- |
+| Folder name in the file explorer | Underlined when the folder has a note. A click opens the note in the active tab and leaves the folder folded as it was. |
+| Arrow in front of the folder | Folds the folder open or shut, as always. |
+| Folder without a note | Not underlined; a click folds it, as always. |
+| Folder note in the file explorer | Hidden. |
+| Folder in the path above a note | Underlined when it has a note; a click opens the note in that tab. Without a note Obsidian's own action stays. |
+| Ctrl, Cmd, Shift or Alt with a click, right-click, a name being edited | Left to Obsidian. |
+
+**Two notes in one folder.** When `garden` holds both `garden.md` and `garden.canvas`, the click opens the first that exists in the fixed order `md`, `canvas`, `base`. All of them are hidden in the explorer.
+
+## Renaming and moving
+
+- **Rename a folder** in Obsidian and its note gets the new name: `garden/garden.md` becomes `plants/plants.md`. Every supported type in the folder that carries the old name follows. Links are updated by Obsidian according to your own setting for that.
+- **Move a folder** and nothing needs to happen: the note moves along inside it and its name is still right. The same holds for the folders inside it.
+- **The new name is taken.** If `plants/plants.md` already exists when `garden` becomes `plants`, nothing is overwritten: the old note stays in the folder as `garden.md`, now an ordinary visible note, and a notice says so.
+- **Renamed outside Obsidian** (a file manager, a script, a sync tool): Obsidian reports that as a removal and an addition, not as a rename, so the note keeps its old name. Rename the note yourself and it is the folder note again.
+
+Obsidian renames a folder on disk in one step and then reports every file in it, one by one; for a folder with thousands of files that takes seconds. The plugin waits until all of the folder has arrived before it renames the note. A folder that is renamed again in the meantime, or whose parent is, is followed: the note ends up with the last name.
+
+The plugin never deletes a note and never creates one on its own. Only one direction is followed: renaming a folder note does not rename its folder.
+
+## The command
+
+**Make a folder with this file as its folder note** (`folder-note-click:create-folder-note`) takes the active file `a/topic.md`, creates the folder `a/topic` and moves the file to `a/topic/topic.md`. If something named `a/topic` exists already, or the file is already a folder note, nothing changes and a notice says why. It works for `md`, `canvas` and `base` files.
+
+## Built for a large vault
+
+The plugin was written for a vault with close to 14,000 folder notes, so no work is done per folder note:
+
+- The file explorer renders only the rows in view. One `MutationObserver` on the explorer marks rows as they are added, while scrolling or unfolding; a file row is judged by its path alone, a folder row by at most three path lookups (one per supported type). Marks therefore come back by themselves after scrolling and folding.
+- `styles.css` has two rules, whatever the size of the vault. No CSS is generated.
+- There is no index, no vault scan and no settings file. Vault events (create, delete, rename) only cause the rows on screen to be looked at again.
+- Disabling the plugin removes the stylesheet and the marks; hidden notes are visible again. No file is touched by enabling or disabling.
+
+Measured on 13 December 2026 in Obsidian 1.15.1 on Linux, in a generated vault of 16,901 files in 6,001 folders that each have a folder note, while other heavy work was running on the same machine:
+
+| Measurement | Plugin on | Plugin off |
+| --- | --- | --- |
+| Open the file explorer (three runs each) | 151–348 ms | 172–261 ms |
+| Unfold a folder with 1,000 subfolders | 19–29 ms | 16–24 ms |
+| Scroll through 6,000 rows, 814 frames (median of four runs) | 16.6 ms per frame | 16.6 ms per frame |
+| The plugin's own time while scrolling | 0.17–0.26 ms per frame | – |
+| Look at all rows on screen again after a vault event | 0.2 ms | – |
+| Rows in the page at any moment | about 40–55 of 6,000 | the same |
+| Rename a folder of 2,001 files | 5.9–11.3 s, note follows 0.25 s later | 6.7–10.8 s |
+
+The ranges overlap: with the plugin on, the explorer is as fast as without it. The time for the large rename is Obsidian's own.
+
+## Limits
+
+- No settings, folder overview, automatic creation, templates or exclusion lists.
+- Desktop only: the plugin is tested in Obsidian 1.15 on desktop and has not been tried on a phone or tablet, so the manifest does not offer it there.
+- The underline in the path above a note is refreshed when a file is opened, the layout changes or a file is created, removed or renamed; the click always works from the current path.
+- The path above a note is only there when Obsidian shows the tab title bar.
+- Folder trees of other plugins are left alone; only the core file explorer is handled. Popout windows are handled too.

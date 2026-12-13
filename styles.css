@@ -1,0 +1,11 @@
+/* A folder note is reached through its folder, so its own row is hidden. */
+.nav-file.folder-note-click-hidden {
+	display: none;
+}
+
+/* A folder that has a folder note, in the file explorer and in the path above a note. */
+.nav-folder-title.folder-note-click-linked .nav-folder-title-content,
+.view-header-breadcrumb.folder-note-click-linked {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
