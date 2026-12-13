@@ -33,7 +33,7 @@ The comparison is exact, upper and lower case included. Nothing is stored: a fil
 - **The new name is taken.** If `plants/plants.md` already exists when `garden` becomes `plants`, nothing is overwritten: the old note stays in the folder as `garden.md`, now an ordinary visible note, and a notice says so.
 - **Renamed outside Obsidian** (a file manager, a script, a sync tool): Obsidian reports that as a removal and an addition, not as a rename, so the note keeps its old name. Rename the note yourself and it is the folder note again.
 
-Obsidian renames a folder on disk in one step and then reports every file in it, one by one; for a folder with thousands of files that takes seconds. The plugin waits until all of the folder has arrived before it renames the note, so the two never interleave.
+Obsidian renames a folder on disk in one step and then reports every file in it, one by one; for a folder with thousands of files that takes seconds. The plugin waits until all of the folder has arrived before it renames the note. A folder that is renamed again in the meantime, or whose parent is, is followed: the note ends up with the last name.
 
 The plugin never deletes a note and never creates one on its own. Only one direction is followed: renaming a folder note does not rename its folder.
 
@@ -45,7 +45,7 @@ The plugin never deletes a note and never creates one on its own. Only one direc
 
 The plugin was written for a vault with close to 14,000 folder notes, so no work is done per folder note:
 
-- The file explorer renders only the rows in view. One `MutationObserver` on the explorer marks rows as they are added, while scrolling or unfolding; a file row is judged by its path alone, a folder row by at most three path lookups. Marks therefore come back by themselves after scrolling and folding.
+- The file explorer renders only the rows in view. One `MutationObserver` on the explorer marks rows as they are added, while scrolling or unfolding; a file row is judged by its path alone, a folder row by at most three path lookups (one per supported type). Marks therefore come back by themselves after scrolling and folding.
 - `styles.css` has two rules, whatever the size of the vault. No CSS is generated.
 - There is no index, no vault scan and no settings file. Vault events (create, delete, rename) only cause the rows on screen to be looked at again.
 - Disabling the plugin removes the stylesheet and the marks; hidden notes are visible again. No file is touched by enabling or disabling.
@@ -67,6 +67,7 @@ The ranges overlap: with the plugin on, the explorer is as fast as without it. T
 ## Limits
 
 - No settings, folder overview, automatic creation, templates or exclusion lists.
-- Desktop is tested (Obsidian 1.15); mobile is not.
+- Desktop only: the plugin is tested in Obsidian 1.15 on desktop and has not been tried on a phone or tablet, so the manifest does not offer it there.
+- The underline in the path above a note is refreshed when a file is opened, the layout changes or a file is created, removed or renamed; the click always works from the current path.
 - The path above a note is only there when Obsidian shows the tab title bar.
-- Folder trees of other plugins are left alone; only the core file explorer is handled.
+- Folder trees of other plugins are left alone; only the core file explorer is handled. Popout windows are handled too.

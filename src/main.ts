@@ -1,5 +1,5 @@
 import { FileView, Notice, Plugin, TFile, TFolder, Vault, debounce } from "obsidian";
-import { ancestorFolders, findFolderNote, folderForNote, folderRenameMoves, isFolderNotePath, nameOf, parentOf } from "./paths.ts";
+import { ancestorFolders, folderForNote, folderNoteCandidates, isFolderNotePath, nameOf, noteRenames, rebase } from "./paths.ts";
 import type { NoteRename } from "./paths.ts";
 
 // styles.css gives these classes their meaning; Obsidian removes that sheet when the plugin is disabled.
@@ -14,7 +14,10 @@ const SETTLE_MS = 250;
 /** How often a folder that Obsidian is still moving is looked at again before its note is left alone. */
 const MAX_TRIES = 240;
 
-interface PendingRename extends NoteRename {
+/** A renamed folder whose notes may still carry the name it had before. */
+interface RenamedFolder {
+	path: string;
+	formerName: string;
 	tries: number;
 }
 
@@ -28,8 +31,11 @@ export default class FolderNoteClick extends Plugin {
 	private observers = new Map<HTMLElement, MutationObserver>();
 	private refresh = debounce(() => this.markAll(), 50, true);
 	/** Folder notes that still have to follow a renamed folder, handled once the vault is quiet again. */
-	private pending: PendingRename[] = [];
+	private pending: RenamedFolder[] = [];
 	private settling = false;
+	private unloaded = false;
+	/** The documents of the main window and of every popout window that was handled. */
+	private documents = new Set<Document>();
 	private settle = debounce(() => void this.renamePending(), SETTLE_MS, true);
 
 	onload(): void {
@@ -38,17 +44,18 @@ export default class FolderNoteClick extends Plugin {
 			name: "Make a folder with this file as its folder note",
 			callback: () => void this.makeFolderNote(),
 		});
-		this.registerDomEvent(activeDocument, "click", (evt) => this.onClick(evt), { capture: true });
 
 		// Wait for the layout: while a vault loads, "create" fires once for every file in it.
 		this.app.workspace.onLayoutReady(() => {
+			if (this.unloaded) return;
+			this.watchClicks(activeDocument);
+			this.app.workspace.iterateAllLeaves((leaf) => this.watchClicks(leaf.view.containerEl.ownerDocument));
+			this.registerEvent(this.app.workspace.on("window-open", (win) => this.watchClicks(win.doc)));
 			this.registerEvent(this.app.vault.on("create", this.refresh));
 			this.registerEvent(this.app.vault.on("delete", this.refresh));
 			this.registerEvent(
 				this.app.vault.on("rename", (file, oldPath) => {
-					if (file instanceof TFolder) {
-						for (const move of folderRenameMoves(oldPath, file.path)) this.pending.push({ ...move, tries: 0 });
-					}
+					if (file instanceof TFolder) this.onFolderRename(file.path, oldPath);
 					if (this.pending.length > 0) this.settle();
 					this.refresh();
 				}),
@@ -60,21 +67,32 @@ export default class FolderNoteClick extends Plugin {
 	}
 
 	onunload(): void {
+		this.unloaded = true;
 		this.refresh.cancel();
 		this.settle.cancel();
 		this.pending = [];
 		for (const observer of this.observers.values()) observer.disconnect();
 		this.observers.clear();
-		for (const el of Array.from(activeDocument.querySelectorAll(`.${HIDDEN}, .${LINKED}`))) {
-			el.classList.remove(HIDDEN, LINKED);
+		for (const doc of this.documents) {
+			for (const el of Array.from(doc.querySelectorAll(`.${HIDDEN}, .${LINKED}`))) el.classList.remove(HIDDEN, LINKED);
 		}
+		this.documents.clear();
+	}
+
+	/** One click listener per window: the main one and each popout. */
+	private watchClicks(doc: Document): void {
+		if (this.documents.has(doc)) return;
+		this.documents.add(doc);
+		this.registerDomEvent(doc, "click", (evt) => this.onClick(evt), { capture: true });
 	}
 
 	/** The note of a folder: the first of md, canvas, base that exists. */
 	private noteOf(folderPath: string): TFile | null {
-		const path = findFolderNote(folderPath, (p) => this.app.vault.getAbstractFileByPath(p) instanceof TFile);
-		const file = path === null ? null : this.app.vault.getAbstractFileByPath(path);
-		return file instanceof TFile ? file : null;
+		for (const path of folderNoteCandidates(folderPath)) {
+			const file = this.app.vault.getAbstractFileByPath(path);
+			if (file instanceof TFile) return file;
+		}
+		return null;
 	}
 
 	// --- Marks: only on rows the explorer has rendered, never one per note in the vault. ---
@@ -151,7 +169,7 @@ export default class FolderNoteClick extends Plugin {
 	// --- Clicks ---
 
 	private onClick(evt: MouseEvent): void {
-		// Modified clicks keep their own meaning (select, open in a new tab).
+		// Modified clicks keep their own meaning in Obsidian.
 		if (evt.button !== 0 || evt.ctrlKey || evt.metaKey || evt.shiftKey || evt.altKey) return;
 		const target = evt.target;
 		if (!isElement(target)) return;
@@ -188,32 +206,49 @@ export default class FolderNoteClick extends Plugin {
 	 * After a folder was renamed, its note gets the new name. Moving a folder needs nothing.
 	 * Obsidian renames the folder on disk in one step and then reports every file in it, one by one,
 	 * which takes seconds for a large folder. The note is renamed only once all of the folder has
-	 * arrived, so that Obsidian's own work on the folder is never interleaved with ours.
+	 * arrived, so it is never renamed in the middle of that.
 	 */
+	private onFolderRename(newPath: string, oldPath: string): void {
+		// Folders that are still waiting moved along, or were renamed once more.
+		for (const folder of this.pending) folder.path = rebase(folder.path, oldPath, newPath);
+		// A folder that is already waiting keeps the name its note still has.
+		if (nameOf(oldPath) !== nameOf(newPath) && !this.pending.some((folder) => folder.path === newPath)) {
+			this.pending.push({ path: newPath, formerName: nameOf(oldPath), tries: 0 });
+		}
+	}
+
 	private async renamePending(): Promise<void> {
 		if (this.settling) {
 			this.settle();
 			return;
 		}
 		this.settling = true;
-		const moves = this.pending;
-		this.pending = [];
 		try {
-			for (const move of moves) {
-				if (this.hasArrived(parentOf(move.from))) await this.renameNote(move);
-				else if (++move.tries < MAX_TRIES) this.pending.push(move);
+			// Taken one at a time and looked at afresh: a rename in the meantime changes the paths.
+			const waiting: RenamedFolder[] = [];
+			for (let folder = this.pending.shift(); folder !== undefined && !this.unloaded; folder = this.pending.shift()) {
+				const arrived = this.hasArrived(folder.path);
+				if (arrived === null) continue;
+				if (arrived) {
+					for (const move of noteRenames(folder.path, folder.formerName)) await this.renameNote(move);
+				} else if (++folder.tries < MAX_TRIES) {
+					waiting.push(folder);
+				} else {
+					new Notice(`The folder note of "${folder.path}" was not renamed: the folder did not finish moving.`, 10000);
+				}
 			}
+			if (!this.unloaded) this.pending.push(...waiting);
 		} finally {
 			this.settling = false;
 		}
-		if (this.pending.length > 0) this.settle();
+		if (this.pending.length > 0 && !this.unloaded) this.settle();
 	}
 
-	/** Whether everything in a folder is known to the vault under its current path. */
-	private hasArrived(folderPath: string): boolean {
+	/** Whether everything in a folder is known to the vault under its current path; null when the folder is gone. */
+	private hasArrived(folderPath: string): boolean | null {
 		const { vault } = this.app;
 		const folder = vault.getAbstractFileByPath(folderPath);
-		if (!(folder instanceof TFolder)) return true;
+		if (!(folder instanceof TFolder)) return null;
 		const prefix = `${folder.path}/`;
 		let arrived = true;
 		Vault.recurseChildren(folder, (file) => {
@@ -226,7 +261,7 @@ export default class FolderNoteClick extends Plugin {
 	private async renameNote(move: NoteRename): Promise<void> {
 		const { vault, fileManager } = this.app;
 		const note = vault.getAbstractFileByPath(move.from);
-		if (!(note instanceof TFile)) return;
+		if (this.unloaded || !(note instanceof TFile)) return;
 		// Asked of the disk as well, which is ahead of what Obsidian has reported.
 		// A change of case only is the same file on a file system that ignores case.
 		const sameFile = move.from.toLowerCase() === move.to.toLowerCase();
@@ -263,8 +298,14 @@ export default class FolderNoteClick extends Plugin {
 			return;
 		}
 		try {
-			await vault.createFolder(target.folder);
-			await fileManager.renameFile(file, target.note);
+			const folder = await vault.createFolder(target.folder);
+			try {
+				await fileManager.renameFile(file, target.note);
+			} catch (error) {
+				// Do not leave the folder that was made for it behind, if it is still empty.
+				if (folder.children.length === 0) await fileManager.trashFile(folder);
+				throw error;
+			}
 		} catch (error) {
 			new Notice(`Could not make the folder note: ${error instanceof Error ? error.message : String(error)}`, 10000);
 		}

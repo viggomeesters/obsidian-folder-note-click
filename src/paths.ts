@@ -5,13 +5,9 @@
 /** Supported types, in order of preference when a folder has more than one. */
 export const NOTE_EXTENSIONS: readonly string[] = ["md", "canvas", "base"];
 
-/** One folder note that has to follow its folder's new name. */
+/** One rename of a folder note onto its folder's name. */
 export interface NoteRename {
-	/** Where the note was before the folder was renamed. */
-	before: string;
-	/** Where the folder's rename carries it, still under the old name. */
 	from: string;
-	/** The path that carries the folder's new name. */
 	to: string;
 }
 
@@ -48,20 +44,25 @@ export function findFolderNote(folderPath: string, exists: (path: string) => boo
 }
 
 /**
- * The folder notes to rename after a folder went from oldPath to newPath, one per supported type.
- * A move that keeps the folder's name needs none. Whether a note exists, and whether its target
- * is free, is for the caller to check.
+ * The renames that give a folder's notes the folder's name, when they still carry the name the
+ * folder had before: one per supported type. None when the name did not change (a move).
+ * Whether a note exists, and whether its target is free, is for the caller to check.
  */
-export function folderRenameMoves(oldPath: string, newPath: string): NoteRename[] {
-	if (isRoot(oldPath) || isRoot(newPath)) return [];
-	const oldName = nameOf(oldPath);
-	const newName = nameOf(newPath);
-	if (oldName === newName) return [];
+export function noteRenames(folderPath: string, formerName: string): NoteRename[] {
+	if (isRoot(folderPath) || formerName === "" || formerName === nameOf(folderPath)) return [];
 	return NOTE_EXTENSIONS.map((ext) => ({
-		before: `${oldPath}/${oldName}.${ext}`,
-		from: `${newPath}/${oldName}.${ext}`,
-		to: `${newPath}/${newName}.${ext}`,
+		from: `${folderPath}/${formerName}.${ext}`,
+		to: `${folderPath}/${nameOf(folderPath)}.${ext}`,
 	}));
+}
+
+/**
+ * A path after the folder oldPath became newPath: the folder itself and everything in it move
+ * along, any other path stays as it is.
+ */
+export function rebase(path: string, oldPath: string, newPath: string): string {
+	if (path === oldPath) return newPath;
+	return path.startsWith(`${oldPath}/`) ? newPath + path.slice(oldPath.length) : path;
 }
 
 /**
