@@ -33,16 +33,27 @@ export interface FollowHost {
 export const MAX_LOOKS = 240;
 /** How often a rename of a note may fail at one place before it is given up. */
 export const MAX_REQUESTS = 3;
+/**
+ * How many looks a note is still watched after the last request for it was answered. A request can
+ * be carried out later than its answer, and then with a path from before the folder moved again.
+ */
+export const GRACE_LOOKS = 12;
 
 interface TrackedNote {
 	file: FileRef;
-	/** Where the note was when it was last looked at; the counters below belong to that place. */
+	/** Where the note was when it was last looked at; failures and waits belong to that place. */
 	seenAt: string;
-	/** The note's path when the last rename was requested, while that request may still run. */
+	/** The note's path when the last rename was requested, until that request is refused. */
 	askedAt: string | null;
 	/** Every path a rename was requested to; a late request can still put the note there. */
 	askedTo: Set<string>;
-	/** Requests that failed while the note was at seenAt. */
+	/** The names the note may carry because of us: the folder's first name and every name we asked for. */
+	names: Set<string>;
+	/** Requests that have not been answered yet. */
+	open: number;
+	/** Looks since a request was last made or answered; null when none was ever made. */
+	quiet: number | null;
+	/** Requests that were refused while the note was at seenAt. */
 	failures: number;
 	/** Looks spent waiting for a request made while the note was at seenAt. */
 	waits: number;
@@ -105,9 +116,16 @@ export class Follower {
 		return !this.stopped && this.folders.length > 0;
 	}
 
-	/** The folders whose notes have not all followed yet. */
+	/** The folders whose notes have not all got their folder's name yet. */
 	waiting(): string[] {
-		return this.folders.map((entry) => entry.folder.path);
+		return this.folders
+			.filter((entry) => entry.notes === null || entry.notes.some((note) => note.file.path !== this.target(entry, note)))
+			.map((entry) => entry.folder.path);
+	}
+
+	/** The path that gives a note its folder's current name. */
+	private target(entry: RenamedFolder, note: TrackedNote): string {
+		return `${entry.folder.path}/${nameOf(entry.folder.path)}.${extensionOf(note.file.path)}`;
 	}
 
 	/** Stop for good: nothing is requested after this. A rename already requested may still run. */
@@ -169,7 +187,19 @@ export class Follower {
 		if (entry.noteName === nameOf(entry.folder.path)) return notes;
 		for (const ext of NOTE_EXTENSIONS) {
 			const file = this.host.fileAt(`${entry.folder.path}/${entry.noteName}.${ext}`);
-			if (file !== null) notes.push({ file, seenAt: file.path, askedAt: null, askedTo: new Set(), failures: 0, waits: 0, error: "" });
+			if (file === null) continue;
+			notes.push({
+				file,
+				seenAt: file.path,
+				askedAt: null,
+				askedTo: new Set(),
+				names: new Set([entry.noteName]),
+				open: 0,
+				quiet: null,
+				failures: 0,
+				waits: 0,
+				error: "",
+			});
 		}
 		return notes;
 	}
@@ -181,21 +211,25 @@ export class Follower {
 		const { file } = note;
 		if (!host.isLive(file)) return true;
 		const from = file.path;
-		const to = `${folder.path}/${nameOf(folder.path)}.${extensionOf(from)}`;
-		if (from === to) return true;
+		const to = this.target(entry, note);
 		if (note.seenAt !== from) {
 			// It moved, with its folder or by a request of ours: what was counted belongs to the old place.
 			note.seenAt = from;
 			note.failures = 0;
 			note.waits = 0;
 		}
+		// While a request of ours may still be carried out, the note is watched even when it looks
+		// done: that request may carry a path from before the folder moved again.
+		if (note.quiet !== null) note.quiet++;
+		const settled = note.quiet === null || note.quiet > (note.open === 0 ? GRACE_LOOKS : MAX_LOOKS);
+		if (from === to) return settled;
 
 		// Only a note that is where we left it is ours to rename: in its folder under the name the
-		// folder had, or at a place an earlier request of ours put it. Anything else was renamed or
-		// moved by someone else and is left alone.
+		// folder had or one we gave it, or at a place a request of ours put it. Anything else was
+		// renamed or moved by someone else and is left alone.
 		const inFolder = parentOf(from) === folder.path;
-		const ours = inFolder ? baseOf(from) === entry.noteName : note.askedTo.has(from);
-		if (!ours) return true;
+		const ours = inFolder ? note.names.has(baseOf(from)) : note.askedTo.has(from);
+		if (!ours) return settled;
 
 		// A request is under way and nothing has happened yet: wait for it instead of asking twice.
 		if (note.askedAt === from) {
@@ -217,20 +251,29 @@ export class Follower {
 		}
 		// The check above took a moment: start again if anything moved or we were stopped meanwhile.
 		if (this.stopped) return true;
-		if (file.path !== from || !host.isLive(folder) || `${folder.path}/${nameOf(folder.path)}.${extensionOf(from)}` !== to) return false;
+		if (file.path !== from || !host.isLive(folder) || this.target(entry, note) !== to) return false;
 
 		note.askedAt = from;
 		note.askedTo.add(to);
-		try {
-			await host.rename(file, to);
-		} catch (error) {
-			// Often because the folder moved on before the request ran: the next look starts afresh.
-			note.error = error instanceof Error ? error.message : String(error);
-			if (file.path === from) {
-				note.askedAt = null;
-				note.failures++;
-			}
-		}
+		note.names.add(baseOf(to));
+		note.open++;
+		note.quiet = 0;
+		// Not waited for: Obsidian answers only after its link update, which can take long, and other
+		// folders must not wait for that. The next looks see what became of it.
+		void host.rename(file, to).then(
+			() => {
+				note.open--;
+				note.quiet = 0;
+			},
+			(error: unknown) => {
+				// Often because the folder moved on before the request ran: the next look starts afresh.
+				note.open--;
+				note.quiet = 0;
+				note.error = error instanceof Error ? error.message : String(error);
+				if (note.askedAt === from) note.askedAt = null;
+				if (file.path === from) note.failures++;
+			},
+		);
 		return false;
 	}
 }
