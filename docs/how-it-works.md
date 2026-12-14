@@ -55,19 +55,21 @@ The plugin was written for a vault with close to 14,000 folder notes, so no work
 - There is no index, no vault scan and no settings file. Vault events (create, delete, rename) only cause the rows on screen to be looked at again.
 - Disabling the plugin removes the stylesheet and the marks; hidden notes are visible again. No file is touched by enabling or disabling.
 
-Measured on 13 December 2026 in Obsidian 1.15.1 on Linux, in a generated vault of 16,901 files in 6,001 folders that each have a folder note, while other heavy work was running on the same machine:
+Measured on 14 December 2026 in Obsidian 1.15.1 on Linux, in a generated vault of 16,901 files in 6,001 folders that each have a folder note, on an otherwise quiet machine:
 
 | Measurement | Plugin on | Plugin off |
 | --- | --- | --- |
-| Open the file explorer (three runs each) | 151–348 ms | 172–261 ms |
-| Unfold a folder with 1,000 subfolders | 19–29 ms | 16–24 ms |
-| Scroll through 6,000 rows, 814 frames (median of four runs) | 16.6 ms per frame | 16.6 ms per frame |
-| The plugin's own time while scrolling | 0.17–0.26 ms per frame | – |
-| Look at all rows on screen again after a vault event | 0.2 ms | – |
+| Open the file explorer (three runs on, two off) | 127–167 ms | 132–136 ms |
+| Unfold a folder with 1,000 subfolders | 16–18 ms | 17 ms |
+| Scroll through 6,000 rows, 814 frames (four runs each) | median 16.7 ms per frame, 95% under 17.9 ms | median 16.7 ms, 95% under 17.9 ms |
+| The plugin's own time while scrolling | 0.10–0.11 ms per frame | – |
+| Look at all rows on screen again after a vault event | 0.1 ms | – |
 | Rows in the page at any moment | about 40–55 of 6,000 | the same |
-| Rename a folder of 2,001 files | 5.9–11.3 s, note follows 0.25 s later (version of 13 December) | 6.7–10.8 s |
+| Rename a folder of 2,001 files (six runs each) | 5.25–5.43 s | 5.27–5.36 s |
+| The note has the new name after that | 75–100 ms | – |
+| Work for that rename | one walk of the folder, 14 looks of a quarter second | – |
 
-The ranges overlap: with the plugin on, the explorer is as fast as without it. The time for the large rename is Obsidian's own.
+With the plugin on, the explorer is as fast as without it, and the time for the large rename is Obsidian's own. The first version was measured on 13 December on a busy machine and showed the same picture with wider ranges (explorer 151–348 ms on, 172–261 ms off; rename 5.9–11.3 s on, 6.7–10.8 s off).
 
 ## Limits
 
