@@ -1,6 +1,6 @@
 # Releasing
 
-There is no release yet. A release is made only by the maintainer, or by an agent the maintainer asked to release.
+A release is made only by the maintainer, or by an agent the maintainer asked to release.
 
 GitHub Actions is not in use, so a release is built locally from a clean clone of `origin/main`:
 
