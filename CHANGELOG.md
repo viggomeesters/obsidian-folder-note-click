@@ -11,3 +11,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - Folders in the path above a note are underlined and open their folder note on a click (#1).
 - Renaming a folder renames its folder note; an existing file is never overwritten (#1).
 - Command **Make a folder with this file as its folder note** (`folder-note-click:create-folder-note`) (#1).
+
+### Fixed
+
+- A folder renamed again or moved while Obsidian still had its note's rename waiting no longer leaves the note under the old name or outside its folder (#3).
+- A plain click while several rows are selected, and a click on a control another plugin put in a folder's row, are left to Obsidian (#3).
+- A click in the path of a pinned tab opens the folder note in another tab (#3).
+- A canvas or base folder note whose core plugin is off gives a notice and is no longer handed to another program (#3).
+- Turning the plugin off while a folder note still has to follow says so in a notice (#3).

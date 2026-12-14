@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
   <rect width="1280" height="640" fill="#1e1e1e"/>
-  <text x="80" y="120" fill="#ffffff" font-size="54" font-weight="700">Folder Note Click</text>
-  <text x="80" y="172" fill="#b8b8b8" font-size="27">Click a folder to open the note that carries its name.</text>
+  <text x="80" y="62" fill="#31addd" font-size="20" font-weight="700" letter-spacing="3">OBSIDIAN PLUGIN</text>
+  <text x="80" y="124" fill="#ffffff" font-size="54" font-weight="700">Folder Note Click</text>
+  <text x="80" y="174" fill="#b8b8b8" font-size="27">Click a folder to open the note that carries its name.</text>
 
   <!-- file explorer -->
   <rect x="80" y="232" width="440" height="328" rx="14" fill="#262626" stroke="#3a3a3a"/>
