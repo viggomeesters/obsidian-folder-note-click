@@ -1,5 +1,5 @@
 #!/bin/sh
-# check-obsidian.sh v7 — shared Obsidian plugin check from the obsidian-plugin skill.
+# check-obsidian.sh v8 — shared Obsidian plugin check from the obsidian-plugin skill.
 # Copy to scripts/check-obsidian.sh in a plugin repository and call it from
 # scripts/check.sh (the repository's single check entry). Update by copying a
 # newer version over it; the version on the first line tells which one you have.
@@ -203,6 +203,26 @@ fi
 # whether package.json lists them under dependencies or devDependencies.
 srcfiles=$(git -c core.quotePath=false ls-files -- "$dir" | grep -E '(^|/)(src/.*\.(ts|tsx|js|jsx|mjs)|main\.tsx?)$' |
 	grep -vE '\.d\.ts$|\.(test|spec)\.|(^|/)(tests?|__tests__)/' || true)
+# The review's lint accepts requireApiVersion only with a string literal; a guard
+# written with a constant is not seen, and the guarded call then fails the review as
+# "Uses Obsidian APIs newer than the declared minAppVersion". The local lint
+# (eslint-plugin-obsidianmd 0.5 and later) resolves the constant and stays green.
+guards=$(printf '%s\n' "$srcfiles" | node -e '
+const fs = require("fs");
+for (const f of fs.readFileSync(0, "utf8").split("\n").filter(Boolean)) {
+	let s;
+	try { s = fs.readFileSync(f, "utf8"); } catch { continue; }
+	// Comments are blanked, keeping line breaks so the line numbers stay right.
+	s = s.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " ")).replace(/^[ \t]*\/\/.*$/gm, "");
+	const re = /\brequireApiVersion\s*\(\s*[^\s"\x27]/g;
+	let m;
+	while ((m = re.exec(s))) {
+		const line = s.slice(0, m.index).split("\n").length;
+		console.log("  " + f + ":" + line + ": " + s.split("\n")[line - 1].trim().slice(0, 100));
+	}
+}
+')
+[ -z "$guards" ] || { printf '%s\n' "$guards"; fail "requireApiVersion is called with something other than a string literal; the review only recognises requireApiVersion(\"1.13.0\") as a guard"; }
 bundled=$(printf '%s\n' "$srcfiles" | node -e '
 const fs = require("fs");
 const builtin = new Set(require("module").builtinModules);
