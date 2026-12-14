@@ -37,7 +37,7 @@ Obsidian renames a folder on disk in one step and then reports every file in it,
 
 In that time the folder may be renamed again or moved, by you or because its parent is renamed. The plugin holds on to the folder and the note themselves, not to their paths, looks again every quarter second, and asks again from where things then are: the note ends up in its own folder with the folder's last name. A note that someone else renamed or moved in the meantime is left alone. This order of events is covered by the tests in `test/follow.test.ts`.
 
-Each note rename is one more pass of Obsidian's link updater, so renaming a folder with a note costs about two such passes where a folder without one costs one. If the plugin is turned off, or Obsidian is closed, before the note has followed, the note keeps its old name; turning the plugin off says so in a notice. A rename that Obsidian had already accepted may still be carried out after that.
+Each note rename is one more pass of Obsidian's link updater, so renaming a folder with a note costs about two such passes where a folder without one costs one. If the plugin is turned off, or Obsidian is closed, before the note has followed, the note keeps its old name; turning the plugin off says so in a notice. A rename that Obsidian had already accepted cannot be withdrawn: it may still be carried out after that, also when another plugin renamed the note in the meantime. When a script renames many folders through Obsidian at once and one note's rename fails, Obsidian can skip the link update of the rename it was waiting behind.
 
 The plugin never deletes a note and never creates one on its own. Only one direction is followed: renaming a folder note does not rename its folder.
 

@@ -1,5 +1,5 @@
 import { FileView, Notice, Plugin, TAbstractFile, TFile, TFolder, debounce } from "obsidian";
-import { Follower } from "./follow.ts";
+import { Follower, arrived } from "./follow.ts";
 import type { FileRef, FollowHost } from "./follow.ts";
 import { ancestorFolders, folderForNote, folderNoteCandidates, isFolderNotePath, nameOf } from "./paths.ts";
 
@@ -73,7 +73,7 @@ export default class FolderNoteClick extends Plugin {
 		const left = this.follower.waiting();
 		this.follower.stop();
 		if (left.length > 0) {
-			new Notice(`Folder Note Click was turned off before the folder note followed its folder's new name in: ${left.join(", ")}`, 15000);
+			new Notice(`Folder Note Click was turned off before the folder note followed its folder's new name in: ${left.join(", ")}. A rename that was already under way may still be carried out.`, 15000);
 		}
 		for (const observer of this.observers.values()) observer.disconnect();
 		this.observers.clear();
@@ -187,8 +187,9 @@ export default class FolderNoteClick extends Plugin {
 		// that another plugin put in the row is not ours.
 		if (target.closest(".collapse-icon") !== null || title.classList.contains("is-being-renamed")) return;
 		if (target.closest(CONTROLS) !== null) return;
-		// With several rows selected, the click is Obsidian's: it ends the selection.
-		if (explorer.querySelectorAll(".tree-item-self.is-selected").length > 1) return;
+		// With other rows selected, the click is Obsidian's: it ends the selection.
+		const selected = Array.from(explorer.querySelectorAll(".tree-item-self.is-selected"));
+		if (selected.some((row) => row !== title)) return;
 		const note = this.noteOf(title.getAttribute("data-path") ?? "");
 		if (note === null || !this.canOpen(note)) return;
 		// Obsidian's own handler leaves a prevented click alone, so the folder does not fold.
@@ -227,8 +228,11 @@ export default class FolderNoteClick extends Plugin {
 	// --- Changes to files: only on a folder rename and on the command. ---
 
 	private async look(): Promise<void> {
-		await this.follower.look();
-		if (this.follower.busy && !this.unloaded) this.lookSoon();
+		try {
+			await this.follower.look();
+		} finally {
+			if (this.follower.busy && !this.unloaded) this.lookSoon();
+		}
 	}
 
 	/**
@@ -242,13 +246,6 @@ export default class FolderNoteClick extends Plugin {
 			const found = vault.getAbstractFileByPath(ref.path);
 			return found === ref ? found : null;
 		};
-		const arrived = (folder: TFolder, prefix: string): boolean =>
-			folder.children.every(
-				(child) =>
-					child.path.startsWith(prefix) &&
-					vault.getAbstractFileByPath(child.path) === child &&
-					(!(child instanceof TFolder) || arrived(child, `${child.path}/`)),
-			);
 		return {
 			isLive: (ref) => live(ref) !== null,
 			fileAt: (path) => {
@@ -259,7 +256,7 @@ export default class FolderNoteClick extends Plugin {
 			onDisk: (path) => vault.adapter.exists(path),
 			hasArrived: (ref) => {
 				const folder = live(ref);
-				return folder instanceof TFolder && arrived(folder, `${folder.path}/`);
+				return folder instanceof TFolder && arrived(folder, (node) => vault.getAbstractFileByPath(node.path) === node);
 			},
 			rename: async (ref, to) => {
 				const file = live(ref);

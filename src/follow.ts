@@ -31,26 +31,51 @@ export interface FollowHost {
 
 /** How often a folder or a requested rename is looked at again before it is given up. */
 export const MAX_LOOKS = 240;
-/** How often a rename of one note is requested before it is given up. */
+/** How often a rename of a note may fail at one place before it is given up. */
 export const MAX_REQUESTS = 3;
 
 interface TrackedNote {
 	file: FileRef;
+	/** Where the note was when it was last looked at; the counters below belong to that place. */
+	seenAt: string;
 	/** The note's path when the last rename was requested, while that request may still run. */
 	askedAt: string | null;
 	/** Every path a rename was requested to; a late request can still put the note there. */
 	askedTo: Set<string>;
-	requests: number;
+	/** Requests that failed while the note was at seenAt. */
+	failures: number;
+	/** Looks spent waiting for a request made while the note was at seenAt. */
+	waits: number;
 	error: string;
 }
 
 interface RenamedFolder {
 	folder: FileRef;
-	/** The names the folder had before; its notes still carry one of them. */
-	formerNames: Set<string>;
+	/** The name the folder had before its first rename: the name its notes still carry. */
+	noteName: string;
 	/** The notes to rename, found once the folder has arrived. */
 	notes: TrackedNote[] | null;
+	/** Looks spent waiting for the folder to arrive. */
 	looks: number;
+}
+
+/** A folder as the vault holds it, for arrived(). */
+export interface TreeNode {
+	readonly path: string;
+	readonly children?: readonly TreeNode[];
+}
+
+/**
+ * Whether everything in a folder is known under the folder's current path. While Obsidian is still
+ * reporting a renamed folder, some of its contents carry their old path. Stops at the first miss.
+ */
+export function arrived(folder: TreeNode, isKnown: (node: TreeNode) => boolean): boolean {
+	const prefix = `${folder.path}/`;
+	for (const child of folder.children ?? []) {
+		if (!child.path.startsWith(prefix) || !isKnown(child)) return false;
+		if (child.children !== undefined && !arrived(child, isKnown)) return false;
+	}
+	return true;
 }
 
 function extensionOf(path: string): string {
@@ -94,14 +119,11 @@ export class Follower {
 	/** Report that a folder went from oldPath to the path it has now. A move alone needs nothing. */
 	folderRenamed(folder: FileRef, oldPath: string): void {
 		if (this.stopped) return;
-		const former = nameOf(oldPath);
-		let entry = this.folders.find((candidate) => candidate.folder === folder);
-		if (entry === undefined) {
-			if (former === nameOf(folder.path)) return;
-			entry = { folder, formerNames: new Set(), notes: null, looks: 0 };
-			this.folders.push(entry);
-		}
-		entry.formerNames.add(former);
+		// A folder that is waiting already keeps the name its notes still carry.
+		if (this.folders.some((entry) => entry.folder === folder)) return;
+		const noteName = nameOf(oldPath);
+		if (noteName === nameOf(folder.path)) return;
+		this.folders.push({ folder, noteName, notes: null, looks: 0 });
 	}
 
 	/** Look at every waiting folder once and request the renames that can be requested now. */
@@ -123,12 +145,15 @@ export class Follower {
 		const { host } = this;
 		const { folder } = entry;
 		if (!host.isLive(folder)) return true;
-		if (!host.hasArrived(folder)) {
-			if (++entry.looks < MAX_LOOKS) return false;
-			host.notice(`The folder note of "${folder.path}" was not renamed: the folder did not finish moving.`);
-			return true;
+		// Asked only until the notes are found: after that they are followed as objects.
+		if (entry.notes === null) {
+			if (!host.hasArrived(folder)) {
+				if (++entry.looks < MAX_LOOKS) return false;
+				host.notice(`The folder note of "${folder.path}" was not renamed: the folder did not finish moving.`);
+				return true;
+			}
+			entry.notes = this.findNotes(entry);
 		}
-		entry.notes ??= this.findNotes(entry);
 		const left: TrackedNote[] = [];
 		for (const note of entry.notes) {
 			if (this.stopped) return true;
@@ -138,16 +163,13 @@ export class Follower {
 		return left.length === 0;
 	}
 
-	/** The files in the folder that carry one of its former names, one per supported type at most. */
+	/** The files in the folder that carry the name it had, one per supported type. */
 	private findNotes(entry: RenamedFolder): TrackedNote[] {
 		const notes: TrackedNote[] = [];
-		const current = nameOf(entry.folder.path);
-		for (const name of entry.formerNames) {
-			if (name === current) continue;
-			for (const ext of NOTE_EXTENSIONS) {
-				const file = this.host.fileAt(`${entry.folder.path}/${name}.${ext}`);
-				if (file !== null) notes.push({ file, askedAt: null, askedTo: new Set(), requests: 0, error: "" });
-			}
+		if (entry.noteName === nameOf(entry.folder.path)) return notes;
+		for (const ext of NOTE_EXTENSIONS) {
+			const file = this.host.fileAt(`${entry.folder.path}/${entry.noteName}.${ext}`);
+			if (file !== null) notes.push({ file, seenAt: file.path, askedAt: null, askedTo: new Set(), failures: 0, waits: 0, error: "" });
 		}
 		return notes;
 	}
@@ -161,21 +183,27 @@ export class Follower {
 		const from = file.path;
 		const to = `${folder.path}/${nameOf(folder.path)}.${extensionOf(from)}`;
 		if (from === to) return true;
+		if (note.seenAt !== from) {
+			// It moved, with its folder or by a request of ours: what was counted belongs to the old place.
+			note.seenAt = from;
+			note.failures = 0;
+			note.waits = 0;
+		}
 
-		// Only a note that is where we left it is ours to rename: in its folder under a former name,
-		// or at a place an earlier request of ours put it. Anything else was renamed or moved by
-		// someone else and is left alone.
+		// Only a note that is where we left it is ours to rename: in its folder under the name the
+		// folder had, or at a place an earlier request of ours put it. Anything else was renamed or
+		// moved by someone else and is left alone.
 		const inFolder = parentOf(from) === folder.path;
-		const ours = inFolder ? entry.formerNames.has(baseOf(from)) : note.askedTo.has(from);
+		const ours = inFolder ? baseOf(from) === entry.noteName : note.askedTo.has(from);
 		if (!ours) return true;
 
 		// A request is under way and nothing has happened yet: wait for it instead of asking twice.
 		if (note.askedAt === from) {
-			if (++entry.looks < MAX_LOOKS) return false;
+			if (++note.waits < MAX_LOOKS) return false;
 			host.notice(`Folder note "${from}" was not renamed: Obsidian did not carry out the rename.`);
 			return true;
 		}
-		if (note.requests >= MAX_REQUESTS) {
+		if (note.failures >= MAX_REQUESTS) {
 			host.notice(`Folder note "${from}" could not be renamed${note.error === "" ? "" : `: ${note.error}`}.`);
 			return true;
 		}
@@ -193,13 +221,15 @@ export class Follower {
 
 		note.askedAt = from;
 		note.askedTo.add(to);
-		note.requests++;
 		try {
 			await host.rename(file, to);
 		} catch (error) {
 			// Often because the folder moved on before the request ran: the next look starts afresh.
 			note.error = error instanceof Error ? error.message : String(error);
-			if (file.path === from) note.askedAt = null;
+			if (file.path === from) {
+				note.askedAt = null;
+				note.failures++;
+			}
 		}
 		return false;
 	}

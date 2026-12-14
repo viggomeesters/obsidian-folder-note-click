@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Follower, MAX_LOOKS, MAX_REQUESTS } from "../src/follow.ts";
+import { Follower, MAX_LOOKS, MAX_REQUESTS, arrived } from "../src/follow.ts";
 import type { FileRef, FollowHost } from "../src/follow.ts";
 import { parentOf } from "../src/paths.ts";
 
@@ -18,6 +18,8 @@ class FakeVault implements FollowHost {
 	private index = new Map<string, Entry>();
 	/** Paths that exist on disk but that the vault has not reported yet. */
 	diskOnly = new Set<string>();
+	/** A disk that ignores case, as on macOS and Windows. */
+	ignoreCase = false;
 	/** Folders whose contents the vault is still reporting. */
 	moving = new Set<Entry>();
 	/** "now": rename at once. "queued": rename when flush() is called. "detached": the same, but the promise resolves at once. */
@@ -94,7 +96,9 @@ class FakeVault implements FollowHost {
 	}
 
 	onDisk(path: string): Promise<boolean> {
-		return Promise.resolve(this.index.has(path) || this.diskOnly.has(path));
+		const all = [...this.index.keys(), ...this.diskOnly];
+		const found = this.ignoreCase ? all.some((known) => known.toLowerCase() === path.toLowerCase()) : all.includes(path);
+		return Promise.resolve(found);
 	}
 
 	hasArrived(folder: FileRef): boolean {
@@ -452,4 +456,144 @@ test("many folders renamed at once are all followed", async () => {
 	await settle(vault, follower);
 	assert.equal(vault.files().filter((path) => /\/g(\d+)\/g\1\.md$/.test(path)).length, 300);
 	assert.equal(vault.files().length, 300);
+});
+
+test("a change of case only, on a disk that ignores case, is not mistaken for a taken name", async () => {
+	const vault = new FakeVault("a/topic/topic.md");
+	vault.ignoreCase = true;
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "a/topic", "a/Topic");
+	await settle(vault, follower);
+	assert.deepEqual(vault.files(), ["a/Topic/Topic.md"]);
+	assert.deepEqual(vault.notices, []);
+});
+
+test("a tracked note that someone else renames while our request waits is not asked for again", async () => {
+	const vault = new FakeVault("old/old.md");
+	vault.mode = "detached";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "old", "new");
+	await follower.look();
+	assert.equal(vault.requests.length, 1);
+	vault.move("new/old.md", "new/mine.md");
+	await follower.look();
+	await follower.look();
+	assert.equal(vault.requests.length, 1);
+	assert.equal(follower.busy, false);
+	assert.deepEqual(vault.notices, []);
+});
+
+test("a tracked note or its folder deleted while our request waits ends the work quietly", async () => {
+	const vault = new FakeVault("old/old.md", "gone/gone.md");
+	vault.mode = "detached";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "old", "new");
+	vault.renameFolder(follower, "gone", "away");
+	await follower.look();
+	assert.equal(vault.requests.length, 2);
+	vault.delete("new/old.md");
+	vault.delete("away");
+	await follower.look();
+	vault.flush();
+	assert.equal(follower.busy, false);
+	assert.equal(vault.requests.length, 2);
+	assert.deepEqual(vault.files(), []);
+	assert.deepEqual(vault.notices, []);
+});
+
+test("the folder moves while the disk is being asked: nothing is requested for the old place", async () => {
+	const vault = new FakeVault("p/A/A.md");
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "p/A", "p/B");
+	const ask = vault.onDisk.bind(vault);
+	let moved = false;
+	vault.onDisk = (path) => {
+		if (!moved) {
+			moved = true;
+			vault.renameFolder(follower, "p/B", "p/C");
+		}
+		return ask(path);
+	};
+	await settle(vault, follower);
+	assert.deepEqual(vault.requests, [["p/C/A.md", "p/C/C.md"]]);
+	assert.deepEqual(vault.files(), ["p/C/C.md"]);
+});
+
+test("an ordinary note that has a name the folder passed through is not renamed", async () => {
+	// A -> B -> C before the first look: B.md was never the folder's note.
+	const vault = new FakeVault("p/A/B.md", "p/A/A.canvas");
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "p/A", "p/B");
+	vault.renameFolder(follower, "p/B", "p/C");
+	await settle(vault, follower);
+	assert.deepEqual(vault.files(), ["p/C/B.md", "p/C/C.canvas"]);
+	assert.deepEqual(vault.notices, []);
+});
+
+test("a folder that keeps moving while requests wait is not given up for it", async () => {
+	const vault = new FakeVault("p/A/A.md");
+	vault.mode = "queued";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "p/A", "p/B");
+	for (const [from, to] of [["p/B", "q/B"], ["q/B", "r/B"], ["r/B", "s/B"], ["s/B", "t/B"]] as const) {
+		vault.add(`${parentOf(to)}/`);
+		const look = follower.look();
+		await tick();
+		vault.renameFolder(follower, from, to);
+		await drain(vault, look);
+	}
+	await settle(vault, follower);
+	assert.deepEqual(vault.files(), ["t/B/B.md"]);
+	assert.deepEqual(vault.notices, []);
+});
+
+test("several notes waiting together each get the full time", async () => {
+	const vault = new FakeVault("old/old.md", "old/old.canvas", "old/old.base");
+	vault.mode = "detached";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "old", "new");
+	for (let i = 0; i < MAX_LOOKS - 1; i++) await follower.look();
+	assert.deepEqual(vault.notices, []);
+	vault.flush();
+	await follower.look();
+	assert.deepEqual(vault.files(), ["new/new.base", "new/new.canvas", "new/new.md"]);
+});
+
+test("once the notes are found, the folder is not walked again", async () => {
+	const vault = new FakeVault("old/old.md");
+	vault.mode = "detached";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "old", "new");
+	let walks = 0;
+	const real = vault.hasArrived.bind(vault);
+	vault.hasArrived = (folder) => {
+		walks++;
+		return real(folder);
+	};
+	for (let i = 0; i < 10; i++) await follower.look();
+	assert.equal(walks, 1);
+});
+
+test("arrived: every child carries the folder's path and is known under it", () => {
+	const file = (path: string) => ({ path });
+	const tree = { path: "new", children: [file("new/a.md"), { path: "new/sub", children: [file("new/sub/b.md")] }] };
+	assert.equal(arrived(tree, () => true), true);
+	assert.equal(arrived({ path: "new", children: [] }, () => true), true);
+	// Obsidian has renamed the folder but not yet reported what is in it.
+	assert.equal(arrived({ path: "new", children: [file("old/a.md")] }, () => true), false);
+	assert.equal(arrived({ path: "new", children: [{ path: "new/sub", children: [file("old/sub/b.md")] }] }, () => true), false);
+	// The path is right but the vault does not know the object under it yet.
+	assert.equal(arrived(tree, (node) => node.path !== "new/sub/b.md"), false);
+	// A name that only starts the same is not inside the folder.
+	assert.equal(arrived({ path: "new", children: [file("newer/a.md")] }, () => true), false);
+});
+
+test("arrived stops at the first miss", () => {
+	const children = Array.from({ length: 1000 }, (_, i) => ({ path: i === 0 ? "old/x.md" : `new/${i}.md` }));
+	let asked = 0;
+	arrived({ path: "new", children }, () => {
+		asked++;
+		return true;
+	});
+	assert.equal(asked, 0);
 });
