@@ -26,8 +26,9 @@ interface Entry {
 /**
  * A vault on a real folder. Like Obsidian it keeps an index that respects case whatever the disk
  * does, and keeps the same object for a file across renames. `rename` is the bare file system
- * call, without Obsidian's own check of the target, so that only the follower stands between a
- * request and an overwrite.
+ * call, without Obsidian's own check of the target, so that in these tests only the follower stands
+ * between a request and an overwrite. (For a change of case only the follower asks the index, not
+ * the disk; a file there that the vault does not know yet is Obsidian's check to catch.)
  */
 class DiskVault implements FollowHost {
 	readonly dir: string;

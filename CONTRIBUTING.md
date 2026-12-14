@@ -21,6 +21,12 @@ git config core.hooksPath .githooks
 
 GitHub Actions is not in use for this repository. A pull request merges on a green local run of `./scripts/check.sh`, stated in the pull request. The maintainer can also run `./scripts/ci-local.sh` after pushing a branch: it checks the pushed commit in a clean clone under `~/.cache/obsidian-folder-note-click/ci/` and reports the result on the commit as the status `ci/local`.
 
+`test/disk.test.ts` runs the rename logic on a real disk and reports whether that disk ignores case. To cover macOS or Windows behaviour, run the tests there or point `FNC_TEST_DIR` at a folder on such a disk:
+
+```bash
+FNC_TEST_DIR=/path/on/a/case-ignoring/disk npm test
+```
+
 ## Rules
 
 - No runtime dependencies: the Obsidian API, plain DOM and CSS only.

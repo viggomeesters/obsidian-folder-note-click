@@ -82,6 +82,33 @@ class FakeVault implements FollowHost {
 		for (const run of this.queue.splice(0)) run();
 	}
 
+	/** Run only the oldest held-back rename. */
+	flushOne(): void {
+		this.queue.shift()?.();
+	}
+
+	/**
+	 * Rename a folder as Obsidian reports it at first: the folder has its new path, what is in it
+	 * still has the old one. arrive() reports the rest.
+	 */
+	renameFolderOnly(follower: Follower, from: string, to: string): () => void {
+		const folder = this.get(from);
+		this.index.delete(from);
+		folder.path = to;
+		this.index.set(to, folder);
+		this.moving.add(folder);
+		follower.folderRenamed(folder, from);
+		return () => {
+			for (const [key, entry] of [...this.index]) {
+				if (!key.startsWith(`${from}/`)) continue;
+				this.index.delete(key);
+				entry.path = to + key.slice(from.length);
+				this.index.set(entry.path, entry);
+			}
+			this.moving.delete(folder);
+		};
+	}
+
 	isLive(ref: FileRef): boolean {
 		return this.index.get(ref.path) === ref;
 	}
@@ -184,6 +211,7 @@ async function settle(vault: FakeVault, follower: Follower, max = 4 * GRACE_LOOK
 		await drain(vault, follower.look());
 		looks++;
 	}
+	assert.equal(follower.busy, false, `still busy after ${looks} looks`);
 	return looks;
 }
 
@@ -736,14 +764,16 @@ test("where case counts, Tuin.md next to tuin.md: a case-only folder rename repl
 
 test("two looks at the same time request once", async () => {
 	const vault = new FakeVault("old/old.md");
+	// Held back, so that the first request has not changed anything when the second look goes on.
+	vault.mode = "queued";
 	const follower = new Follower(vault);
 	vault.renameFolder(follower, "old", "new");
-	let release = (): void => undefined;
-	vault.onDisk = () => new Promise((resolve) => (release = () => resolve(false)));
+	const releases: (() => void)[] = [];
+	vault.onDisk = () => new Promise((resolve) => releases.push(() => resolve(false)));
 	const first = follower.look();
 	const second = follower.look();
 	await tick();
-	release();
+	for (const release of releases) release();
 	await Promise.all([first, second]);
 	assert.equal(vault.requests.length, 1);
 });
@@ -834,4 +864,136 @@ test("waiting() names only folders whose notes do not have their name yet", asyn
 	vault.renameFolder(follower, "b", "b2");
 	assert.equal(follower.busy, true);
 	assert.deepEqual(follower.waiting(), ["b2"]);
+});
+
+// --- Guards the review of the final state found unproven ---
+
+test("the folder is renamed again while the disk is asked, and is only half reported: the note still follows", async () => {
+	const vault = new FakeVault("p/A/A.md");
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "p/A", "p/B");
+	const ask = vault.onDisk.bind(vault);
+	let arrive = (): void => undefined;
+	let moved = false;
+	vault.onDisk = (path) => {
+		if (!moved) {
+			moved = true;
+			// B -> C: the folder has its new path, the note is still known as p/B/A.md.
+			arrive = vault.renameFolderOnly(follower, "p/B", "p/C");
+		}
+		return ask(path);
+	};
+	await follower.look();
+	await follower.look();
+	await follower.look();
+	assert.deepEqual(vault.requests, []);
+	assert.equal(follower.busy, true);
+	arrive();
+	await settle(vault, follower);
+	assert.deepEqual(vault.files(), ["p/C/C.md"]);
+	assert.deepEqual(vault.requests, [["p/C/A.md", "p/C/C.md"]]);
+	assert.deepEqual(vault.notices, []);
+});
+
+test("the folder is deleted while the disk is asked: nothing is requested for its note", async () => {
+	const vault = new FakeVault("old/old.md");
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "old", "new");
+	vault.onDisk = () => {
+		vault.delete("new");
+		return Promise.resolve(false);
+	};
+	await settle(vault, follower);
+	assert.deepEqual(vault.requests, []);
+});
+
+test("a note someone else renamed stays watched while our request is open, and a stray is brought home", async () => {
+	const vault = new FakeVault("p/A/A.md");
+	vault.mode = "queued";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "p/A", "p/B");
+	await follower.look();
+	vault.move("p/B/A.md", "p/B/mine.md");
+	vault.renameFolder(follower, "p/B", "p/C");
+	vault.add("p/B/");
+	for (let i = 0; i < 3; i++) await follower.look();
+	assert.equal(follower.busy, true);
+	// The late request lands in the folder that has the old name again.
+	vault.flush();
+	assert.deepEqual(vault.files(), ["p/B/B.md"]);
+	await settle(vault, follower);
+	assert.deepEqual(vault.files(), ["p/C/C.md"]);
+});
+
+test("a note is watched for the full time while a request is unanswered, also when it looks done", async () => {
+	const vault = new FakeVault("old/old.md");
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "old", "new");
+	// Carried out, but never answered.
+	vault.rename = (file, to) => {
+		vault.requests.push([file.path, to]);
+		vault.move(file.path, to);
+		return new Promise(() => undefined);
+	};
+	for (let i = 0; i < 3 * GRACE_LOOKS; i++) await follower.look();
+	assert.deepEqual(vault.files(), ["new/new.md"]);
+	assert.equal(follower.busy, true);
+	for (let i = 0; i <= MAX_LOOKS; i++) await follower.look();
+	assert.equal(follower.busy, false);
+	assert.deepEqual(vault.notices, []);
+});
+
+test("the watch after a request counts from its answer, not from the request", async () => {
+	const vault = new FakeVault("old/old.md");
+	vault.mode = "queued";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "old", "new");
+	for (let i = 0; i < 2 * GRACE_LOOKS; i++) await follower.look();
+	vault.flush();
+	await tick();
+	for (let i = 0; i < GRACE_LOOKS; i++) await follower.look();
+	assert.deepEqual(vault.files(), ["new/new.md"]);
+	assert.equal(follower.busy, true);
+	for (let i = 0; i < 2; i++) await follower.look();
+	assert.equal(follower.busy, false);
+});
+
+test("waiting starts again at a new place, and is still given up there", async () => {
+	const vault = new FakeVault("p/A/A.md");
+	vault.mode = "detached";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "p/A", "p/B");
+	for (let i = 0; i < MAX_LOOKS - 5; i++) await follower.look();
+	vault.add("q/");
+	vault.renameFolder(follower, "p/B", "q/B");
+	// Ten more looks would pass the limit if the waiting at the old place still counted.
+	for (let i = 0; i < 10; i++) await follower.look();
+	assert.deepEqual(vault.notices, []);
+	assert.equal(follower.busy, true);
+	// And the new place has its own limit.
+	for (let i = 0; i < MAX_LOOKS; i++) await follower.look();
+	assert.equal(vault.notices.length, 1);
+	assert.equal(follower.busy, false);
+	assert.equal(vault.requests.length, 2);
+});
+
+test("a late refusal of an old request does not make us ask again at the new place", async () => {
+	const vault = new FakeVault("p/A/A.md");
+	vault.mode = "queued";
+	const follower = new Follower(vault);
+	vault.renameFolder(follower, "p/A", "p/B");
+	await follower.look();
+	vault.renameFolder(follower, "p/B", "p/C");
+	await follower.look();
+	assert.equal(vault.requests.length, 2);
+	// The first request is refused now: its folder is gone. The second is still waiting.
+	vault.flushOne();
+	await tick();
+	await follower.look();
+	await follower.look();
+	assert.equal(vault.requests.length, 2);
+	vault.flush();
+	await settle(vault, follower);
+	assert.deepEqual(vault.files(), ["p/C/C.md"]);
+	assert.equal(vault.requests.length, 2);
 });

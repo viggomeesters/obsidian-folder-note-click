@@ -66,6 +66,8 @@ interface RenamedFolder {
 	noteName: string;
 	/** The notes to rename, found once the folder has arrived. */
 	notes: TrackedNote[] | null;
+	/** The folder was renamed or moved again and may not have arrived at its new place yet. */
+	movedAgain: boolean;
 	/** Looks spent waiting for the folder to arrive. */
 	looks: number;
 }
@@ -138,10 +140,15 @@ export class Follower {
 	folderRenamed(folder: FileRef, oldPath: string): void {
 		if (this.stopped) return;
 		// A folder that is waiting already keeps the name its notes still carry.
-		if (this.folders.some((entry) => entry.folder === folder)) return;
+		const waiting = this.folders.find((entry) => entry.folder === folder);
+		if (waiting !== undefined) {
+			waiting.movedAgain = true;
+			waiting.looks = 0;
+			return;
+		}
 		const noteName = nameOf(oldPath);
 		if (noteName === nameOf(folder.path)) return;
-		this.folders.push({ folder, noteName, notes: null, looks: 0 });
+		this.folders.push({ folder, noteName, notes: null, movedAgain: false, looks: 0 });
 	}
 
 	/** Look at every waiting folder once and request the renames that can be requested now. */
@@ -163,14 +170,16 @@ export class Follower {
 		const { host } = this;
 		const { folder } = entry;
 		if (!host.isLive(folder)) return true;
-		// Asked only until the notes are found: after that they are followed as objects.
-		if (entry.notes === null) {
+		// Asked until the notes are found, and again after the folder moved once more: while Obsidian
+		// is still reporting a folder, its notes carry their old path and cannot be judged.
+		if (entry.notes === null || entry.movedAgain) {
 			if (!host.hasArrived(folder)) {
 				if (++entry.looks < MAX_LOOKS) return false;
 				host.notice(`The folder note of "${folder.path}" was not renamed: the folder did not finish moving.`);
 				return true;
 			}
-			entry.notes = this.findNotes(entry);
+			entry.movedAgain = false;
+			entry.notes ??= this.findNotes(entry);
 		}
 		const left: TrackedNote[] = [];
 		for (const note of entry.notes) {
