@@ -2,6 +2,8 @@
 
 Open an issue first for anything larger than a small fix, so we can agree on the approach. This plugin does one thing on purpose; see the limits in [how it works](docs/how-it-works.md).
 
+By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Check
 
 One command runs everything a change must pass: the manifest and version rules, the build, the tests and the official Obsidian lint.

@@ -5,12 +5,6 @@
 /** Supported types, in order of preference when a folder has more than one. */
 export const NOTE_EXTENSIONS: readonly string[] = ["md", "canvas", "base"];
 
-/** One rename of a folder note onto its folder's name. */
-export interface NoteRename {
-	from: string;
-	to: string;
-}
-
 function isRoot(path: string): boolean {
 	return path === "" || path === "/";
 }
@@ -41,28 +35,6 @@ export function isFolderNotePath(filePath: string): boolean {
 /** The first existing candidate for a folder, or null. */
 export function findFolderNote(folderPath: string, exists: (path: string) => boolean): string | null {
 	return folderNoteCandidates(folderPath).find(exists) ?? null;
-}
-
-/**
- * The renames that give a folder's notes the folder's name, when they still carry the name the
- * folder had before: one per supported type. None when the name did not change (a move).
- * Whether a note exists, and whether its target is free, is for the caller to check.
- */
-export function noteRenames(folderPath: string, formerName: string): NoteRename[] {
-	if (isRoot(folderPath) || formerName === "" || formerName === nameOf(folderPath)) return [];
-	return NOTE_EXTENSIONS.map((ext) => ({
-		from: `${folderPath}/${formerName}.${ext}`,
-		to: `${folderPath}/${nameOf(folderPath)}.${ext}`,
-	}));
-}
-
-/**
- * A path after the folder oldPath became newPath: the folder itself and everything in it move
- * along, any other path stays as it is.
- */
-export function rebase(path: string, oldPath: string, newPath: string): string {
-	if (path === oldPath) return newPath;
-	return path.startsWith(`${oldPath}/`) ? newPath + path.slice(oldPath.length) : path;
 }
 
 /**

@@ -1,5 +1,5 @@
 #!/bin/sh
-# check-obsidian.sh v2 — shared Obsidian plugin check from the obsidian-plugin skill.
+# check-obsidian.sh v7 — shared Obsidian plugin check from the obsidian-plugin skill.
 # Copy to scripts/check-obsidian.sh in a plugin repository and call it from
 # scripts/check.sh (the repository's single check entry). Update by copying a
 # newer version over it; the version on the first line tells which one you have.
@@ -32,6 +32,22 @@ warnings=0
 step() { printf '\n==> %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 warn() { printf 'WARN: %s\n' "$1" >&2; warnings=$((warnings + 1)); }
+
+# Development-machine guard. A machine whose owner does plugin work on one host
+# only names that host in ~/.config/obsidian-plugin/dev-host (under
+# XDG_CONFIG_HOME when set); everywhere else the check (and so the pre-push
+# hook) stops. Without the file nothing changes. Names compare without case and
+# without a domain part, so "Host.local" and "host" are the same machine.
+devhost_file="${XDG_CONFIG_HOME:-$HOME/.config}/obsidian-plugin/dev-host"
+if [ -f "$devhost_file" ]; then
+	short() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/\..*//'; }
+	devhost=$(sed -n '/[^[:space:]]/{p;q;}' "$devhost_file" | tr -d '[:space:]') || fail "cannot read $devhost_file"
+	[ -n "$devhost" ] || fail "$devhost_file is empty; write the development host's name in it"
+	here=$(uname -n) || fail "cannot read this machine's host name (uname -n)"
+	if [ "$(short "$here")" != "$(short "$devhost")" ]; then
+		fail "plugin work belongs on '$devhost', not on '$here' ($devhost_file); run it there"
+	fi
+fi
 
 command -v jq >/dev/null || fail "jq is required"
 command -v npm >/dev/null || fail "npm is required"
@@ -150,6 +166,127 @@ fi
 if [ -f "$dir/styles.css" ] && grep -n '!important' "$dir/styles.css"; then
 	warn "styles.css uses !important; themes and users cannot override it"
 fi
+# Fixed colours ignore the theme and light/dark; Obsidian's variables follow both.
+if [ -f "$dir/styles.css" ]; then
+	colours=$(node -e '
+const css = require("fs").readFileSync(process.argv[1], "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const re = /([\w-]+)\s*:\s*([^;{}]+)[;}]/g;
+let m, n = 0;
+while ((m = re.exec(css))) {
+	const value = m[2].replace(/var\(\s*--[\w-]+\s*,[^()]*\)/g, "var()");
+	if (!/#[0-9a-fA-F]{3,8}\b|\b(rgb|hsl)a?\(\s*[0-9.]/.test(value)) continue;
+	if (n++ < 3) console.log("  " + m[1] + ": " + m[2].trim().replace(/\s+/g, " ").slice(0, 70));
+}
+console.log(n);
+' "$dir/styles.css")
+	count=$(printf '%s\n' "$colours" | tail -n 1)
+	if [ "$count" -gt 0 ]; then
+		printf '%s\n' "$colours" | sed '$d'
+		warn "styles.css sets $count fixed colour(s); use Obsidian's variables (--text-*, --background-*, --color-red and friends, --code-* for syntax) so themes and light/dark apply"
+	fi
+fi
+# The build under check is the release build: minified, no sourcemap.
+grep -q 'sourceMappingURL=' "$dir/main.js" && warn "$dir/main.js carries a sourcemap; npm run build must be the production build"
+lines=$(wc -l <"$dir/main.js" | tr -d ' ')
+[ $(( $(wc -c <"$dir/main.js") / (lines + 1) )) -ge 150 ] || warn "$dir/main.js is not minified; set minify for the production build"
+
+step "Footprint"
+# Light by default: Obsidian API, plain DOM and CSS. A UI framework fails, a
+# shell-out needs isDesktopOnly, and the size line belongs in the report.
+fw=$(jq -r '((.dependencies // {}) + (.devDependencies // {})) | keys[]' "$pkg" |
+	grep -E '^(react|react-dom|preact|vue|svelte|solid-js|lit|lit-html|jquery|alpinejs|mithril|@angular/core|tailwindcss|bootstrap)$' | tr '\n' ' ' | sed 's/ $//' || true)
+[ -z "$fw" ] || fail "$pkg lists a UI framework or CSS toolkit ($fw); build the UI with the Obsidian API, plain DOM and CSS"
+if grep -q 'child_process' "$dir/main.js" && [ "$(jq -r .isDesktopOnly "$m")" != true ]; then
+	fail "$dir/main.js uses child_process but isDesktopOnly is not true; mobile has no Node"
+fi
+# Packages the source imports that Obsidian does not provide end up inside main.js,
+# whether package.json lists them under dependencies or devDependencies.
+srcfiles=$(git -c core.quotePath=false ls-files -- "$dir" | grep -E '(^|/)(src/.*\.(ts|tsx|js|jsx|mjs)|main\.tsx?)$' |
+	grep -vE '\.d\.ts$|\.(test|spec)\.|(^|/)(tests?|__tests__)/' || true)
+bundled=$(printf '%s\n' "$srcfiles" | node -e '
+const fs = require("fs");
+const builtin = new Set(require("module").builtinModules);
+const found = new Set();
+for (const f of fs.readFileSync(0, "utf8").split("\n").filter(Boolean)) {
+	// Left out of the scan: whole-line comments, and type-only imports and
+	// re-exports (erased at build time), matched as one statement so code
+	// without semicolons does not lose the import that follows.
+	let s;
+	try { s = fs.readFileSync(f, "utf8"); } catch { continue; }
+	s = s.replace(/^[ \t]*(\/\/|\/\*|\*).*$/gm, "")
+		.replace(/\b(?:import|export)\s+type\s+(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)?\s*from\s*["\x27][^"\x27]+["\x27]/g, "");
+	const re = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["\x27]([@A-Za-z0-9][A-Za-z0-9@._\/:-]*)["\x27]/g;
+	let m;
+	while ((m = re.exec(s))) {
+		const spec = m[1];
+		if (/^[./]/.test(spec) || spec.startsWith("node:") || spec.startsWith("@/")) continue;
+		const name = spec.split("/").slice(0, spec.startsWith("@") ? 2 : 1).join("/");
+		if (builtin.has(name) || /^(obsidian|electron|@codemirror\/.*|@lezer\/.*)$/.test(name)) continue;
+		found.add(name);
+	}
+}
+process.stdout.write([...found].sort().join(", "));
+')
+size=$(wc -c <"$dir/main.js" | tr -d ' ')
+line="main.js $(awk -v b="$size" 'BEGIN { printf "%.1f kB", b / 1000 }')"
+[ -f "$dir/styles.css" ] && line="$line, styles.css $(wc -c <"$dir/styles.css" | awk '{ printf "%.1f kB", $1 / 1000 }')"
+printf 'Footprint: %s; bundled packages: %s\n' "$line" "${bundled:-none}"
+grep -q 'AGFzbQ' "$dir/main.js" && warn "$dir/main.js carries inlined WebAssembly; name what needs it in the report"
+# Does a bundled package repeat what Obsidian or the browser already ships? A
+# warning, not a failure: the function decides, but the report says why the
+# built-in is not enough.
+for p in $(printf '%s' "$bundled" | tr -d ','); do
+	have=""
+	case "$p" in
+		yaml | js-yaml | yamljs) have="parseYaml/stringifyYaml" ;;
+		gray-matter | front-matter) have="getFrontMatterInfo, parseYaml and fileManager.processFrontMatter" ;;
+		moment | dayjs | date-fns | luxon) have="moment (import it from obsidian) and Intl" ;;
+		axios | node-fetch | got | ky | superagent | cross-fetch) have="requestUrl" ;;
+		lodash | lodash-es | lodash.* | underscore | debounce | throttle-debounce) have="debounce and plain JavaScript" ;;
+		lucide | lucide-static | feather-icons | @fortawesome/* | @tabler/icons*) have="setIcon with the built-in Lucide icons (addIcon for one of your own)" ;;
+		marked | markdown-it | showdown | remark | micromark) have="MarkdownRenderer.render" ;;
+		turndown) have="htmlToMarkdown" ;;
+		dompurify | sanitize-html | xss) have="sanitizeHTMLToDom" ;;
+		fuse.js | fuzzysort | fuzzy | minisearch) have="prepareFuzzySearch/prepareSimpleSearch" ;;
+		highlight.js | prismjs | shiki) have="loadPrism" ;;
+		mermaid) have="loadMermaid" ;;
+		pdfjs-dist) have="loadPdfJs" ;;
+		katex | mathjax | mathjax-full) have="loadMathJax/renderMath" ;;
+		@xmldom/xmldom | xmldom | fast-xml-parser | xml2js | jsdom | cheerio | node-html-parser | htmlparser2) have="DOMParser" ;;
+		uuid | nanoid | crypto-js | js-sha256 | md5) have="crypto.randomUUID and crypto.subtle" ;;
+		buffer | base64-js | js-base64) have="arrayBufferToBase64/base64ToArrayBuffer, TextEncoder/TextDecoder" ;;
+		path-browserify | upath) have="normalizePath" ;;
+		classnames | clsx) have="toggleClass/addClass" ;;
+		tippy.js | @popperjs/core | @floating-ui/*) have="setTooltip, Menu and HoverPopover" ;;
+		pako | zlib | browserify-zlib) have="DecompressionStream/CompressionStream" ;;
+	esac
+	[ -z "$have" ] || warn "bundles $p while Obsidian or the browser already has $have; drop it or say in the report why that is not enough"
+done
+
+step "Cleanup on unload"
+# A timer or a listener on the window or document outlives the plugin unless
+# Obsidian owns it (registerInterval, registerDomEvent) or the code removes it.
+leaks=$(printf '%s\n' "$srcfiles" | node -e '
+const fs = require("fs");
+for (const f of fs.readFileSync(0, "utf8").split("\n").filter(Boolean)) {
+	const s = fs.readFileSync(f, "utf8");
+	const at = (i) => f + ":" + s.slice(0, i).split("\n").length;
+	let m;
+	const timer = /\bsetInterval\s*\(/g;
+	while ((m = timer.exec(s))) {
+		if (/registerInterval\s*\(\s*(window\.|activeWindow\.)?$/.test(s.slice(Math.max(0, m.index - 60), m.index))) continue;
+		if (!/\bclearInterval\s*\(/.test(s)) console.log(at(m.index) + " setInterval without registerInterval or clearInterval");
+	}
+	const listener = /\b(document|window|activeDocument|activeWindow|body|doc|win)\.addEventListener\s*\(/g;
+	while ((m = listener.exec(s))) {
+		if (!/\bremoveEventListener\s*\(/.test(s)) console.log(at(m.index) + " listener on " + m[1] + " without registerDomEvent or removeEventListener");
+	}
+}
+')
+if [ -n "$leaks" ]; then
+	printf '%s\n' "$leaks"
+	warn "timers or global listeners may survive unload; use registerInterval/registerDomEvent"
+fi
 
 step "Privacy"
 set +e
@@ -181,6 +318,17 @@ if [ "$release" = 1 ]; then
 	gh release download "$version" -p manifest.json -D "$tmp"
 	[ "$(jq -r .version "$tmp/manifest.json")" = "$version" ] || fail "released manifest.json has another version"
 	rm -rf "$tmp"
+	# Size against the previous release: a goal to hold, not a limit.
+	asset_size() { gh release view "$1" --json assets -q '.assets[] | select(.name == "main.js") | .size'; }
+	now=$(asset_size "$version")
+	prev=$(gh release list --limit 30 --json tagName,isDraft -q "[.[] | select(.isDraft | not) | .tagName | select(. != \"$version\")][0] // \"\"")
+	if [ -n "$prev" ] && was=$(asset_size "$prev") && [ -n "$was" ] && [ "$was" -gt 0 ]; then
+		pct=$(( (now - was) * 100 / was ))
+		printf 'Released main.js: %s bytes; %s had %s (%+d%%)\n' "$now" "$prev" "$was" "$pct"
+		[ "$pct" -le 10 ] || warn "main.js grew $pct% since $prev; name the cause in the report"
+	else
+		printf 'Released main.js: %s bytes (no earlier release with a main.js to compare)\n' "$now"
+	fi
 fi
 
 printf '\nObsidian plugin check passed (%s warning(s)).\n' "$warnings"

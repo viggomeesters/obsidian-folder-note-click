@@ -1,14 +1,15 @@
 <p align="center">
-  <img src="docs/images/hero.png" alt="Folder Note Click: a click on the underlined folder garden in the file explorer opens the note Garden" width="820">
+  <img src="docs/images/hero.png" alt="Folder Note Click, an Obsidian plugin: a click on the underlined folder garden in the file explorer opens the note Garden" width="820">
 </p>
 
 <p align="center">
-  <a href="#get-started"><b>Get started</b></a> · <a href="LICENSE">MIT license</a> · no release yet
+  An <a href="https://obsidian.md">Obsidian</a> plugin for people who give every folder a note of its own.<br>
+  <a href="#get-started"><b>Get started</b></a> · <a href="LICENSE">MIT license</a> · installed by hand until the first release
 </p>
 
 ## See it
 
-Click a folder and its own note opens in the tab you are in. The note is not listed a second time inside the folder.
+Click a folder and its own note opens in the tab you are in. An underlined folder has such a note; the note is not listed a second time inside the folder.
 
 ![The file explorer with underlined folders; a click on the folder tomaten opened the note tomaten](docs/images/click-dark.png)
 

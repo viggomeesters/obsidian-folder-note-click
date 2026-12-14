@@ -7,9 +7,7 @@ import {
 	folderNoteCandidates,
 	isFolderNotePath,
 	nameOf,
-	noteRenames,
 	parentOf,
-	rebase,
 } from "../src/paths.ts";
 
 const has = (...paths: string[]) => (path: string) => paths.includes(path);
@@ -67,64 +65,9 @@ test("with several notes the fixed order decides: md, then canvas, then base", (
 	assert.equal(findFolderNote("", has(".md")), null);
 });
 
-test("a renamed folder: one rename per supported type, onto the new name", () => {
-	assert.deepEqual(noteRenames("a/new", "old"), [
-		{ from: "a/new/old.md", to: "a/new/new.md" },
-		{ from: "a/new/old.canvas", to: "a/new/new.canvas" },
-		{ from: "a/new/old.base", to: "a/new/new.base" },
-	]);
-	assert.deepEqual(noteRenames("new", "old")[0], { from: "new/old.md", to: "new/new.md" });
-});
-
-test("every planned rename stays in the folder and ends as its folder note", () => {
-	for (const move of noteRenames("y/z/new", "old")) {
-		assert.equal(isFolderNotePath(move.from), false);
-		assert.equal(isFolderNotePath(move.to), true);
-		assert.equal(parentOf(move.from), parentOf(move.to));
-	}
-});
-
-test("a folder that kept its name needs nothing: a move, or a subfolder that moved along", () => {
-	assert.deepEqual(noteRenames("b/c/x", nameOf("a/x")), []);
-	assert.deepEqual(noteRenames("new/sub", nameOf("old/sub")), []);
-});
-
-test("renaming to the name of the parent folder", () => {
-	assert.deepEqual(noteRenames("same/same", "child")[0], { from: "same/same/child.md", to: "same/same/same.md" });
-});
-
-test("a rename that only changes case still renames the note", () => {
-	assert.deepEqual(noteRenames("a/Topic", "topic")[0], { from: "a/Topic/topic.md", to: "a/Topic/Topic.md" });
-	assert.deepEqual(noteRenames("b/Topic", "topic")[0], { from: "b/Topic/topic.md", to: "b/Topic/Topic.md" });
-});
-
 test("a folder with a dot or an extension in its name", () => {
-	assert.deepEqual(noteRenames("a/v2.0", "v1.2")[0], { from: "a/v2.0/v1.2.md", to: "a/v2.0/v2.0.md" });
 	assert.equal(isFolderNotePath("a/c.md/c.md.md"), true);
 	assert.deepEqual(ancestorFolders("a/v1.2/v1.2.md"), ["a", "a/v1.2"]);
-});
-
-test("the root has no note to rename", () => {
-	assert.deepEqual(noteRenames("", "a"), []);
-	assert.deepEqual(noteRenames("/", "a"), []);
-	assert.deepEqual(noteRenames("a", ""), []);
-});
-
-test("rebase follows a renamed folder and leaves other paths alone", () => {
-	assert.equal(rebase("a/b", "a/b", "a/c"), "a/c");
-	assert.equal(rebase("a/b/d/e", "a/b", "x/c"), "x/c/d/e");
-	assert.equal(rebase("a/bb/d", "a/b", "a/c"), "a/bb/d");
-	assert.equal(rebase("z/a/b", "a/b", "a/c"), "z/a/b");
-});
-
-test("two renames in a row: the note still carries the first name", () => {
-	// A -> B, and before the note followed, B -> C: the folder is now C, the note is still A.md.
-	const folder = rebase(rebase("p/A", "p/A", "p/B"), "p/B", "p/C");
-	assert.deepEqual(noteRenames(folder, "A")[0], { from: "p/C/A.md", to: "p/C/C.md" });
-	// The same when a parent is renamed in between.
-	assert.deepEqual(noteRenames(rebase("p/B", "p", "q"), "A")[0], { from: "q/B/A.md", to: "q/B/B.md" });
-	// Renamed back to the first name: nothing left to do.
-	assert.deepEqual(noteRenames(rebase("p/B", "p/B", "p/A"), "A"), []);
 });
 
 test("a file becomes the note of a new folder with its name", () => {

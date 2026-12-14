@@ -22,7 +22,7 @@ The comparison is exact, upper and lower case included. Nothing is stored: a fil
 | Folder without a note | Not underlined; a click folds it, as always. |
 | Folder note in the file explorer | Hidden. |
 | Folder in the path above a note | Underlined when it has a note; a click opens the note in that tab. Without a note Obsidian's own action stays. |
-| Ctrl, Cmd, Shift or Alt with a click, right-click, a name being edited | Left to Obsidian. |
+| Ctrl, Cmd, Shift or Alt with a click, right-click, a name being edited, a click while several rows are selected | Left to Obsidian. |
 
 **Two notes in one folder.** When `garden` holds both `garden.md` and `garden.canvas`, the click opens the first that exists in the fixed order `md`, `canvas`, `base`. All of them are hidden in the explorer.
 
@@ -33,7 +33,11 @@ The comparison is exact, upper and lower case included. Nothing is stored: a fil
 - **The new name is taken.** If `plants/plants.md` already exists when `garden` becomes `plants`, nothing is overwritten: the old note stays in the folder as `garden.md`, now an ordinary visible note, and a notice says so.
 - **Renamed outside Obsidian** (a file manager, a script, a sync tool): Obsidian reports that as a removal and an addition, not as a rename, so the note keeps its old name. Rename the note yourself and it is the folder note again.
 
-Obsidian renames a folder on disk in one step and then reports every file in it, one by one; for a folder with thousands of files that takes seconds. The plugin waits until all of the folder has arrived before it renames the note. A folder that is renamed again in the meantime, or whose parent is, is followed: the note ends up with the last name.
+Obsidian renames a folder on disk in one step and then reports every file in it, one by one; for a folder with thousands of files that takes seconds. The plugin waits until all of the folder has arrived and then asks Obsidian to rename the note. Obsidian carries that out after its own link updates for the folder, so the note follows a quarter of a second to several seconds later.
+
+In that time the folder may be renamed again or moved, by you or because its parent is renamed. The plugin holds on to the folder and the note themselves, not to their paths, looks again every quarter second, and asks again from where things then are: the note ends up in its own folder with the folder's last name. A note that someone else renamed or moved in the meantime is left alone. This order of events is covered by the tests in `test/follow.test.ts`.
+
+Each note rename is one more pass of Obsidian's link updater, so renaming a folder with a note costs about two such passes where a folder without one costs one. If the plugin is turned off, or Obsidian is closed, before the note has followed, the note keeps its old name; turning the plugin off says so in a notice. A rename that Obsidian had already accepted cannot be withdrawn: it may still be carried out after that, also when another plugin renamed the note in the meantime. When a script renames many folders through Obsidian at once and one note's rename fails, Obsidian can skip the link update of the rename it was waiting behind.
 
 The plugin never deletes a note and never creates one on its own. Only one direction is followed: renaming a folder note does not rename its folder.
 
@@ -60,13 +64,15 @@ Measured on 13 December 2026 in Obsidian 1.15.1 on Linux, in a generated vault o
 | The plugin's own time while scrolling | 0.17–0.26 ms per frame | – |
 | Look at all rows on screen again after a vault event | 0.2 ms | – |
 | Rows in the page at any moment | about 40–55 of 6,000 | the same |
-| Rename a folder of 2,001 files | 5.9–11.3 s, note follows 0.25 s later | 6.7–10.8 s |
+| Rename a folder of 2,001 files | 5.9–11.3 s, note follows 0.25 s later (version of 13 December) | 6.7–10.8 s |
 
 The ranges overlap: with the plugin on, the explorer is as fast as without it. The time for the large rename is Obsidian's own.
 
 ## Limits
 
 - No settings, folder overview, automatic creation, templates or exclusion lists.
+- A canvas or base folder note opens only when its core plugin is on; otherwise the click gives a notice and opens nothing.
+- A hidden folder note is hidden from the mouse, not from the keyboard: the arrow keys in the file explorer can still land on its row. Obsidian asks before it deletes, and names the file.
 - Desktop only: the plugin is tested in Obsidian 1.15 on desktop and has not been tried on a phone or tablet, so the manifest does not offer it there.
 - The underline in the path above a note is refreshed when a file is opened, the layout changes or a file is created, removed or renamed; the click always works from the current path.
 - The path above a note is only there when Obsidian shows the tab title bar.
