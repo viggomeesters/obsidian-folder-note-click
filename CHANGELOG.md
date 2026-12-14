@@ -19,3 +19,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - A click in the path of a pinned tab opens the folder note in another tab (#3).
 - A canvas or base folder note whose core plugin is off gives a notice and is no longer handed to another program (#3).
 - Turning the plugin off while a folder note still has to follow says so in a notice (#3).
+- The arrow keys in the file explorer no longer stop on the row of a hidden folder note (#5).
+
+### Changed
+
+- Requires Obsidian 1.15.1, the version the plugin is tested in (#5).

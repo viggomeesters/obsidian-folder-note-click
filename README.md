@@ -51,7 +51,7 @@ The plugin marks only the rows the file explorer has on screen and keeps no list
 
 ## Status
 
-Version 0.1.0, not released yet and not in the community directory; see the [changelog](CHANGELOG.md). Desktop only for now: tested in Obsidian 1.15 on desktop, not tried on mobile.
+Version 0.1.0, not released yet and not in the community directory; see the [changelog](CHANGELOG.md). Desktop only for now, Obsidian 1.15.1 or later: tested in that version on Linux, with the file rules also run on macOS (APFS); not tried on mobile.
 
 **Privacy:** no network access, no telemetry, no settings file. The plugin renames a folder note when its folder is renamed, and moves the active file when you run its command; it changes nothing else.
 

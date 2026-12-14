@@ -1,7 +1,7 @@
 import { FileView, Notice, Plugin, TAbstractFile, TFile, TFolder, debounce } from "obsidian";
 import { Follower, arrived } from "./follow.ts";
 import type { FileRef, FollowHost } from "./follow.ts";
-import { ancestorFolders, folderForNote, folderNoteCandidates, isFolderNotePath, nameOf } from "./paths.ts";
+import { NOTE_EXTENSIONS, ancestorFolders, folderForNote, folderNoteCandidates, isFolderNotePath, nameOf } from "./paths.ts";
 
 // styles.css gives these classes their meaning; Obsidian removes that sheet when the plugin is disabled.
 const HIDDEN = "folder-note-click-hidden";
@@ -12,6 +12,9 @@ const TITLES = ".nav-file-title, .nav-folder-title";
 const CRUMB = ".view-header-breadcrumb";
 /** The pause between two looks at the folders whose notes still have to follow a rename. */
 const LOOK_MS = 250;
+/** After an arrow key the focused row is looked at this often, this far apart. */
+const KEY_LOOKS = 4;
+const KEY_LOOK_MS = 25;
 /** Controls another plugin may put in a folder's row: a click on one is not a click on the folder. */
 const CONTROLS = "button, a, input, select, textarea, .clickable-icon";
 
@@ -34,6 +37,7 @@ export default class FolderNoteClick extends Plugin {
 	private follower = new Follower(this.followHost());
 	private lookSoon = debounce(() => void this.look(), LOOK_MS, false);
 	private unloaded = false;
+	private keyTurn = 0;
 	/** The documents of the main window and of every popout window that was handled. */
 	private documents = new Set<Document>();
 
@@ -83,11 +87,12 @@ export default class FolderNoteClick extends Plugin {
 		this.documents.clear();
 	}
 
-	/** One click listener per window: the main one and each popout. */
+	/** One click and one key listener per window: the main one and each popout. */
 	private watchClicks(doc: Document): void {
 		if (this.documents.has(doc)) return;
 		this.documents.add(doc);
 		this.registerDomEvent(doc, "click", (evt) => this.onClick(evt), { capture: true });
+		this.registerDomEvent(doc, "keydown", (evt) => this.onKey(evt, doc), { capture: true });
 	}
 
 	/** The note of a folder: the first of md, canvas, base that exists. */
@@ -195,6 +200,38 @@ export default class FolderNoteClick extends Plugin {
 		// Obsidian's own handler leaves a prevented click alone, so the folder does not fold.
 		evt.preventDefault();
 		void this.app.workspace.getLeaf(false).openFile(note);
+	}
+
+	// --- Keys: the arrow keys walk the explorer's own list, in which a hidden note still has a row. ---
+
+	private onKey(evt: KeyboardEvent, doc: Document): void {
+		if (!evt.isTrusted || (evt.key !== "ArrowDown" && evt.key !== "ArrowUp")) return;
+		if (evt.ctrlKey || evt.metaKey || evt.altKey) return;
+		const win = doc.defaultView;
+		if (win === null || doc.querySelector(`${EXPLORER} .has-focus`) === null) return;
+		// A newer key press takes over from one that is still being looked at.
+		const turn = ++this.keyTurn;
+		const key = evt.key;
+		const back = key === "ArrowDown" ? "ArrowUp" : "ArrowDown";
+		let presses = 0;
+		let looks = 0;
+		// Looked at after Obsidian has moved the focus, a few times because it renders a row late.
+		// On the row of a hidden folder note the same arrow is pressed again, so the focus goes on
+		// to the next row one can see; at the end of the list it goes back instead.
+		const look = (): void => {
+			if (this.unloaded || turn !== this.keyTurn) return;
+			const path = doc.querySelector(`${EXPLORER} .nav-file-title.has-focus`)?.getAttribute("data-path") ?? null;
+			if (path !== null && isFolderNotePath(path)) {
+				if (presses >= 2 * NOTE_EXTENSIONS.length + 1) return;
+				const press = presses++ < NOTE_EXTENSIONS.length ? key : back;
+				(doc.activeElement ?? doc.body).dispatchEvent(
+					new KeyboardEvent("keydown", { key: press, code: press, shiftKey: evt.shiftKey, bubbles: true, cancelable: true }),
+				);
+				looks = 0;
+			}
+			if (++looks <= KEY_LOOKS) win.setTimeout(look, KEY_LOOK_MS);
+		};
+		win.setTimeout(look, 0);
 	}
 
 	private onCrumbClick(evt: MouseEvent, crumb: HTMLElement): void {

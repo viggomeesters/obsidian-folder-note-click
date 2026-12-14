@@ -11,7 +11,7 @@ garden/garden/garden.md        folder note of the inner garden; garden/garden.md
 HOME.md                        the vault root has no folder note
 ```
 
-The comparison is exact, upper and lower case included. Nothing is stored: a file is a folder note because of its path, so renaming a note to its folder's name makes it one at once, and renaming it away makes it an ordinary note again.
+The comparison is exact, upper and lower case included: `tuin.md` in a folder `Tuin` is an ordinary note. A folder rename that only changes case (`Tuin` to `tuin`) renames the note with it, also on a disk that ignores case (macOS, Windows); a name that differs from an existing file only in case counts as taken there. `test/disk.test.ts` runs these cases on a real disk. Nothing is stored: a file is a folder note because of its path, so renaming a note to its folder's name makes it one at once, and renaming it away makes it an ordinary note again.
 
 ## What you see and what a click does
 
@@ -23,6 +23,7 @@ The comparison is exact, upper and lower case included. Nothing is stored: a fil
 | Folder note in the file explorer | Hidden. |
 | Folder in the path above a note | Underlined when it has a note; a click opens the note in that tab. Without a note Obsidian's own action stays. |
 | Ctrl, Cmd, Shift or Alt with a click, right-click, a name being edited, a click while several rows are selected | Left to Obsidian. |
+| Arrow keys in the file explorer | Skip the hidden folder notes. |
 
 **Two notes in one folder.** When `garden` holds both `garden.md` and `garden.canvas`, the click opens the first that exists in the fixed order `md`, `canvas`, `base`. All of them are hidden in the explorer.
 
@@ -72,8 +73,8 @@ The ranges overlap: with the plugin on, the explorer is as fast as without it. T
 
 - No settings, folder overview, automatic creation, templates or exclusion lists.
 - A canvas or base folder note opens only when its core plugin is on; otherwise the click gives a notice and opens nothing.
-- A hidden folder note is hidden from the mouse, not from the keyboard: the arrow keys in the file explorer can still land on its row. Obsidian asks before it deletes, and names the file.
-- Desktop only: the plugin is tested in Obsidian 1.15 on desktop and has not been tried on a phone or tablet, so the manifest does not offer it there.
+- The arrow keys walk the file explorer's own list, in which a hidden folder note still has a row. When the focus lands on such a row the plugin presses the same arrow again, so it moves on to the next row you can see. With Shift held down the hidden note is still part of the range that gets selected; Obsidian asks before it deletes and says how many files.
+- Desktop only, Obsidian 1.15.1 or later: that is the version the plugin is tested in and the oldest the manifest accepts. It has not been tried on a phone or tablet, so the manifest does not offer it there.
 - The underline in the path above a note is refreshed when a file is opened, the layout changes or a file is created, removed or renamed; the click always works from the current path.
 - The path above a note is only there when Obsidian shows the tab title bar.
 - Folder trees of other plugins are left alone; only the core file explorer is handled. Popout windows are handled too.
