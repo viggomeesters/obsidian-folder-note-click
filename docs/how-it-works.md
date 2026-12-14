@@ -64,7 +64,7 @@ Measured on 14 December 2026 in Obsidian 1.15.1 on Linux, in a generated vault o
 | The plugin's own time while scrolling | 0.10–0.11 ms per frame | – |
 | Look at all rows on screen again after a vault event | 0.1 ms | – |
 | Rows in the page at any moment | about 40–55 of 6,000 | the same |
-| Rename a folder of 2,001 files (six runs each) | 5.25–5.43 s | 5.27–5.36 s |
+| Rename a folder of 2,001 files (six runs each) | 4.10–4.57 s | 4.08–4.21 s |
 | The note has the new name after that | 75–100 ms | – |
 | Work for that rename | one walk of the folder, 14 looks of a quarter second | – |
 
