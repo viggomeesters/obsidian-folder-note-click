@@ -33,11 +33,13 @@ It does this one thing. There are no settings to go through.
 
 ## Get started
 
-The plugin is not in the community directory, so you copy three files:
+The plugin is in Obsidian's [community directory](https://community.obsidian.md/plugins/folder-note-click), so you install it from inside Obsidian and updates arrive there too:
 
-1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/viggomeesters/obsidian-folder-note-click/releases/latest) and put them in `.obsidian/plugins/folder-note-click/` in your vault.
-2. Turn on **Folder Note Click** under *Settings → Community plugins*. Turn off other folder-note plugins: two of them would both answer the same click.
+1. Open *Settings → Community plugins*, turn on community plugins if they are off, choose **Browse** and search for **Folder Note Click**.
+2. Choose **Install**, then **Enable**. Turn off other folder-note plugins: two of them would both answer the same click.
 3. Click a folder that has a note with its own name. To make one, open a note and run the command **Make a folder with this file as its folder note**.
+
+To install it by hand instead, download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/viggomeesters/obsidian-folder-note-click/releases/latest), put them in `.obsidian/plugins/folder-note-click/` in your vault and turn on **Folder Note Click** under *Settings → Community plugins*.
 
 The command has the id `folder-note-click:create-folder-note`; give it a hotkey under *Settings → Hotkeys* if you use it often.
 
@@ -51,7 +53,7 @@ The plugin marks only the rows the file explorer has on screen and keeps no list
 
 ## Status
 
-Version 0.1.0 is the first release; it is not in the community directory. See the [changelog](CHANGELOG.md). Desktop only for now, Obsidian 1.15.1 or later: tested in that version on Linux, with the file rules also run on macOS (APFS); not tried on mobile.
+Version 0.1.0 is the first release; it is in the [community directory](https://community.obsidian.md/plugins/folder-note-click). See the [changelog](CHANGELOG.md). Desktop only for now, Obsidian 1.15.1 or later: tested in that version on Linux, with the file rules also run on macOS (APFS); not tried on mobile.
 
 **Privacy:** no network access, no telemetry, no settings file. The plugin renames a folder note when its folder is renamed, and moves the active file when you run its command; it changes nothing else.
 
