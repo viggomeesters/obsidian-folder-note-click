@@ -45,6 +45,8 @@ interface TrackedNote {
 	seenAt: string;
 	/** The note's path when the last rename was requested, until that request is refused. */
 	askedAt: string | null;
+	/** Where the last request that was carried out took the note from. */
+	leftFrom: string | null;
 	/** Every path a rename was requested to; a late request can still put the note there. */
 	askedTo: Set<string>;
 	/** The names the note may carry because of us: the folder's first name and every name we asked for. */
@@ -201,6 +203,7 @@ export class Follower {
 				file,
 				seenAt: file.path,
 				askedAt: null,
+				leftFrom: null,
 				askedTo: new Set(),
 				names: new Set([entry.noteName]),
 				open: 0,
@@ -239,6 +242,8 @@ export class Follower {
 		const inFolder = parentOf(from) === folder.path;
 		const ours = inFolder ? note.names.has(baseOf(from)) : note.askedTo.has(from);
 		if (!ours) return settled;
+		// Back where our last carried-out request took it from: someone renamed it back. Left alone.
+		if (note.leftFrom === from) return settled;
 
 		// A request is under way and nothing has happened yet: wait for it instead of asking twice.
 		if (note.askedAt === from) {
@@ -273,6 +278,11 @@ export class Follower {
 			() => {
 				note.open--;
 				note.quiet = 0;
+				// Carried out: nothing is waited for at the old place any more.
+				if (file.path !== from) {
+					note.leftFrom = from;
+					if (note.askedAt === from) note.askedAt = null;
+				}
 			},
 			(error: unknown) => {
 				// Often because the folder moved on before the request ran: the next look starts afresh.
